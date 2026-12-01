@@ -156,7 +156,7 @@ export default {
                 provider,
                 type,
                 redirectUrl,
-                headers: buildXanoHeaders({}, headers),
+                actionHeaders: buildXanoHeaders({ xDataSource: null, xBranch: null, globalHeaders: [] }, headers),
                 withCredentials,
             });
             window.open(parseAuthUrl(provider.name, result.data), '_self');
@@ -166,7 +166,7 @@ export default {
             throw err;
         }
     },
-    async continueLoginProvider({ headers, withCredentials = false, provider, type, redirectUrl }) {
+    async continueLoginProvider({ headers, actionHeaders, withCredentials = false, provider, type, redirectUrl }) {
         try {
             const codePayload = parseAuthCode(wwLib.globalContext.browser.query);
             if (!codePayload) throw new Error('No code provided for social login');
@@ -176,7 +176,7 @@ export default {
                     ...codePayload,
                     redirect_uri: redirectUrl,
                 },
-                headers,
+                headers: buildXanoHeaders({}, getPendingCustomHeaders(actionHeaders, headers)),
                 withCredentials,
             });
             window.vm.config.globalProperties.$cookie.removeCookie(PENDING_PROVIDER_LOGIN);
@@ -241,6 +241,16 @@ function resolveOauthInitEndpoint(provider) {
         default:
             return 'init';
     }
+}
+
+function getPendingCustomHeaders(actionHeaders, headers) {
+    const savedHeaders = actionHeaders ?? headers;
+    if (!savedHeaders || typeof savedHeaders !== 'object') return [];
+
+    // Older pending logins stored the entire header map, including the previous environment.
+    return Object.entries(savedHeaders)
+        .filter(([key]) => actionHeaders || !['x-data-source', 'x-branch'].includes(key.toLowerCase()))
+        .map(([key, value]) => ({ key, value }));
 }
 
 function parseAuthCode(query) {
