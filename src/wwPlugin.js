@@ -35,7 +35,14 @@ export default {
         const { pendingLogin, callback } = readProviderLogin();
         // A completed preview sign-in replaces any expired previous app session.
         if (callback && pendingLogin) return this.continueLoginProvider(pendingLogin, callback);
-        const accessToken = window.vm.config.globalProperties.$cookie.getCookie(ACCESS_COOKIE_NAME);
+        const cookies = window.vm.config.globalProperties.$cookie;
+        let accessToken = cookies.getCookie(ACCESS_COOKIE_NAME);
+        /* wwEditor:start */
+        if (!accessToken && wwLib.editor?.previewAuthStorage) {
+            accessToken = await wwLib.editor.previewAuthStorage.read();
+            if (accessToken) cookies.setCookie(ACCESS_COOKIE_NAME, accessToken, { secure: true });
+        }
+        /* wwEditor:end */
         wwLib.wwVariable.updateValue(`${this.id}-accessToken`, accessToken);
         if (accessToken) {
             await this.fetchUser();
@@ -88,6 +95,9 @@ export default {
         wwLib.wwPlugins.xano?.xanoClient?.setAuthToken(accessToken);
         wwLib.wwPlugins.xano?.xanoClient?.setRealtimeAuthToken(accessToken);
         wwLib.wwPlugins.xano?.xanoClient?.realtimeReconnect();
+        /* wwEditor:start */
+        return wwLib.editor?.previewAuthStorage?.save(accessToken);
+        /* wwEditor:end */
     },
     removeToken() {
         window.vm.config.globalProperties.$cookie.removeCookie(ACCESS_COOKIE_NAME);
@@ -95,6 +105,9 @@ export default {
         wwLib.wwPlugins.xano?.xanoClient?.setAuthToken(null);
         wwLib.wwPlugins.xano?.xanoClient?.setRealtimeAuthToken(null);
         wwLib.wwPlugins.xano?.xanoClient?.realtimeReconnect();
+        /* wwEditor:start */
+        return wwLib.editor?.previewAuthStorage?.clear();
+        /* wwEditor:end */
     },
     async fetchUser({ headers, withCredentials = false } = {}) {
         const { getMeEndpoint } = this.settings.publicData;
@@ -111,7 +124,7 @@ export default {
             wwLib.wwVariable.updateValue(`${this.id}-isAuthenticated`, true);
             return user;
         } catch (err) {
-            this.logout();
+            await this.logout();
             throw err;
         }
     },
@@ -133,10 +146,10 @@ export default {
                 headers: buildXanoHeaders({}, headers),
                 withCredentials,
             });
-            this.storeToken(authToken);
+            await this.storeToken(authToken);
             return await this.fetchUser();
         } catch (err) {
-            this.logout();
+            await this.logout();
             throw err;
         }
     },
@@ -158,7 +171,7 @@ export default {
             window.open(parseAuthUrl(provider.name, result.data), '_self');
         } catch (err) {
             writeProviderLogin(null);
-            this.logout();
+            await this.logout();
             throw err;
         }
     },
@@ -179,7 +192,7 @@ export default {
                 withCredentials,
             });
             writeProviderLogin(null);
-            this.storeToken(parseAuthToken(provider.name, result.data));
+            await this.storeToken(parseAuthToken(provider.name, result.data));
             return await this.fetchUser();
         } catch (error) {
             writeProviderLogin(null);
@@ -204,20 +217,21 @@ export default {
                 headers: buildXanoHeaders({}, headers),
                 withCredentials,
             });
-            this.storeToken(authToken);
+            await this.storeToken(authToken);
             return await this.fetchUser();
         } catch (err) {
-            this.logout();
+            await this.logout();
             throw err;
         }
     },
     logout() {
-        this.removeToken();
+        const cleared = this.removeToken();
         wwLib.wwVariable.updateValue(`${this.id}-user`, null);
         wwLib.wwVariable.updateValue(`${this.id}-isAuthenticated`, false);
+        return cleared;
     },
     storeAuthToken({ authToken }) {
-        this.storeToken(authToken);
+        return this.storeToken(authToken);
     },
     async request(to, config) {
         config.url = this.resolveUrl(to);
