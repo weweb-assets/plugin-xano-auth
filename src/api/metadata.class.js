@@ -233,7 +233,8 @@ export default class {
             });
             return data;
         } catch (error) {
-            wwLib.wwLog.error(error);
+            // Not the error itself: its config carries the Metadata API key in the Authorization header.
+            wwLib.wwLog.error(`Xano API spec request failed (${error?.response?.status || 'no response'})`);
             if (error && error.response && error.response.status === 429) {
                 await this.waitRateLimit();
                 return this.fetchApiGroupSpec(apiGroupUrl);
