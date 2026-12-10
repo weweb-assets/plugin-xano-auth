@@ -115,7 +115,7 @@ export default class {
                     headers: { Authorization: `Bearer ${this.#apiKey}` },
                 }
             );
-            return data.items;
+            return data.items.map(group => ({ ...group, workspaceId }));
         } catch (error) {
             if (error && error.response && error.response.status === 429) {
                 await this.waitRateLimit();
@@ -156,7 +156,7 @@ export default class {
                 id: group.id,
                 name: group.name,
                 api: `https://${this.getBaseDomain()}/api:${group.canonical}`,
-                documentation: group?.documentation,
+                workspaceId: group.workspaceId,
             }))
             .sort((a, b) => (a.name.toUpperCase() > b.name.toUpperCase() ? 1 : -1));
     }
@@ -223,9 +223,14 @@ export default class {
     async fetchApiGroupSpec(apiGroupUrl) {
         if (!apiGroupUrl) return;
         const apiGroup = this.getApiGroups().find(group => group.api === apiGroupUrl);
-        const specUrl = apiGroup.documentation?.link;
+        // Not the group's `apispec:` documentation link, which Xano's new engine answers 501.
+        const specUrl = `https://${this.getBaseDomain()}/api:meta/workspace/${apiGroup.workspaceId}/apigroup/${
+            apiGroup.id
+        }/openapi`;
         try {
-            const { data } = await axios.get(specUrl);
+            const { data } = await axios.get(specUrl, {
+                headers: { Authorization: `Bearer ${this.#apiKey}` },
+            });
             return data;
         } catch (error) {
             wwLib.wwLog.error(error);
