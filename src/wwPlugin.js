@@ -32,9 +32,7 @@ export default {
         /* wwEditor:end */
     },
     async _initAuth() {
-        const { pendingLogin, callback } = readProviderLogin();
-        // A completed preview sign-in replaces any expired previous app session.
-        if (callback && pendingLogin) return this.continueLoginProvider(pendingLogin, callback);
+        const pendingLogin = readProviderLogin();
         const cookies = window.vm.config.globalProperties.$cookie;
         let accessToken = cookies.getCookie(ACCESS_COOKIE_NAME);
         /* wwEditor:start */
@@ -175,11 +173,9 @@ export default {
             throw err;
         }
     },
-    async continueLoginProvider({ headers, withCredentials = false, provider, type, redirectUrl }, callback) {
+    async continueLoginProvider({ headers, withCredentials = false, provider, type, redirectUrl }) {
         try {
-            const query = callback
-                ? Object.fromEntries(new URL(callback).searchParams)
-                : wwLib.globalContext.browser.query;
+            const query = wwLib.globalContext.browser.query;
             const codePayload = parseAuthCode(query);
             if (!codePayload) throw new Error('No code provided for social login');
 
@@ -259,9 +255,7 @@ function resolveOauthInitEndpoint(provider) {
 function providerReturnUrl(pageId) {
     /* wwEditor:start */
     if (wwLib.editor?.isolatedCanvas) {
-        if (!wwLib.editor.previewAuthReturn)
-            throw new Error('Open the app preview in a new tab to sign in with this provider.');
-        return wwLib.editor.previewAuthReturn('signin', pageId);
+        throw new Error('Test provider sign-in on a published app. Password sign-in is available in editor Preview.');
     }
     /* wwEditor:end */
     return wwLib.manager
@@ -271,25 +265,12 @@ function providerReturnUrl(pageId) {
 
 function readProviderLogin() {
     /* wwEditor:start */
-    if (wwLib.editor?.previewAuthReturn) {
-        const saved = window.sessionStorage.getItem(PENDING_PROVIDER_LOGIN);
-        window.sessionStorage.removeItem(PENDING_PROVIDER_LOGIN);
-        const callback = saved && wwLib.editor.takePreviewAuthResponse();
-        return callback ? { pendingLogin: JSON.parse(saved), callback } : {};
-    }
+    if (wwLib.editor?.isolatedCanvas) return;
     /* wwEditor:end */
-    return { pendingLogin: window.vm.config.globalProperties.$cookie.getCookie(PENDING_PROVIDER_LOGIN) };
+    return window.vm.config.globalProperties.$cookie.getCookie(PENDING_PROVIDER_LOGIN);
 }
 
 function writeProviderLogin(pending) {
-    /* wwEditor:start */
-    // Each preview tab pairs the callback with its own provider request.
-    if (wwLib.editor?.previewAuthReturn) {
-        if (pending) window.sessionStorage.setItem(PENDING_PROVIDER_LOGIN, JSON.stringify(pending));
-        else window.sessionStorage.removeItem(PENDING_PROVIDER_LOGIN);
-        return;
-    }
-    /* wwEditor:end */
     const cookies = window.vm.config.globalProperties.$cookie;
     if (pending) cookies.setCookie(PENDING_PROVIDER_LOGIN, pending);
     else cookies.removeCookie(PENDING_PROVIDER_LOGIN);
