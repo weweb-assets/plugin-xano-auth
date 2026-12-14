@@ -103,12 +103,16 @@ export default {
             name: 'Store Auth Token',
             code: 'storeAuthToken',
             /* wwEditor:start */
+            isAsync: true,
             edit: () => import('./src/components/Functions/StoreAuthToken.vue'),
             /* wwEditor:end */
         },
         {
             name: 'Logout',
             code: 'logout',
+            /* wwEditor:start */
+            isAsync: true,
+            /* wwEditor:end */
         },
     ],
 };
