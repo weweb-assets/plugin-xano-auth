@@ -164,8 +164,13 @@ export default {
                 },
                 headers: buildXanoHeaders({}, headers),
             });
-            const pending = { provider, type, redirectUrl, headers: buildXanoHeaders({}, headers), withCredentials };
-            writeProviderLogin(pending);
+            writeProviderLogin({
+                provider,
+                type,
+                redirectUrl,
+                actionHeaders: buildXanoHeaders({ xDataSource: null, xBranch: null, globalHeaders: [] }, headers),
+                withCredentials,
+            });
             window.open(parseAuthUrl(provider.name, result.data), '_self');
         } catch (err) {
             writeProviderLogin(null);
@@ -173,7 +178,7 @@ export default {
             throw err;
         }
     },
-    async continueLoginProvider({ headers, withCredentials = false, provider, type, redirectUrl }) {
+    async continueLoginProvider({ headers, actionHeaders, withCredentials = false, provider, type, redirectUrl }) {
         try {
             const query = wwLib.globalContext.browser.query;
             const codePayload = parseAuthCode(query);
@@ -184,7 +189,7 @@ export default {
                     ...codePayload,
                     redirect_uri: redirectUrl,
                 },
-                headers,
+                headers: buildXanoHeaders({}, getPendingCustomHeaders(actionHeaders, headers)),
                 withCredentials,
             });
             writeProviderLogin(null);
@@ -250,6 +255,16 @@ function resolveOauthInitEndpoint(provider) {
         default:
             return 'init';
     }
+}
+
+function getPendingCustomHeaders(actionHeaders, headers) {
+    const savedHeaders = actionHeaders ?? headers;
+    if (!savedHeaders || typeof savedHeaders !== 'object') return [];
+
+    // Older pending logins stored the entire header map, including the previous environment.
+    return Object.entries(savedHeaders)
+        .filter(([key]) => actionHeaders || !['x-data-source', 'x-branch'].includes(key.toLowerCase()))
+        .map(([key, value]) => ({ key, value }));
 }
 
 function providerReturnUrl(pageId) {
