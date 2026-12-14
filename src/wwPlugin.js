@@ -27,12 +27,20 @@ export default {
     \================================================================================================*/
     async _onLoad(settings) {
         /* wwEditor:start */
-        await this.initManager(settings);
+        // Only the previous management editor receives private authoring settings.
+        if (settings.privateData) await this.initManager(settings);
         /* wwEditor:end */
     },
     async _initAuth() {
-        const pendingLogin = window.vm.config.globalProperties.$cookie.getCookie(PENDING_PROVIDER_LOGIN);
-        const accessToken = window.vm.config.globalProperties.$cookie.getCookie(ACCESS_COOKIE_NAME);
+        const pendingLogin = readProviderLogin();
+        const cookies = window.vm.config.globalProperties.$cookie;
+        let accessToken = cookies.getCookie(ACCESS_COOKIE_NAME);
+        /* wwEditor:start */
+        if (!accessToken && wwLib.editor?.previewAuthStorage) {
+            accessToken = await wwLib.editor.previewAuthStorage.read();
+            if (accessToken) cookies.setCookie(ACCESS_COOKIE_NAME, accessToken, { secure: true });
+        }
+        /* wwEditor:end */
         wwLib.wwVariable.updateValue(`${this.id}-accessToken`, accessToken);
         if (accessToken) {
             await this.fetchUser();
@@ -85,6 +93,9 @@ export default {
         wwLib.wwPlugins.xano?.xanoClient?.setAuthToken(accessToken);
         wwLib.wwPlugins.xano?.xanoClient?.setRealtimeAuthToken(accessToken);
         wwLib.wwPlugins.xano?.xanoClient?.realtimeReconnect();
+        /* wwEditor:start */
+        return wwLib.editor?.previewAuthStorage?.save(accessToken);
+        /* wwEditor:end */
     },
     removeToken() {
         window.vm.config.globalProperties.$cookie.removeCookie(ACCESS_COOKIE_NAME);
@@ -92,6 +103,9 @@ export default {
         wwLib.wwPlugins.xano?.xanoClient?.setAuthToken(null);
         wwLib.wwPlugins.xano?.xanoClient?.setRealtimeAuthToken(null);
         wwLib.wwPlugins.xano?.xanoClient?.realtimeReconnect();
+        /* wwEditor:start */
+        return wwLib.editor?.previewAuthStorage?.clear();
+        /* wwEditor:end */
     },
     async fetchUser({ headers, withCredentials = false } = {}) {
         const { getMeEndpoint } = this.settings.publicData;
@@ -108,7 +122,7 @@ export default {
             wwLib.wwVariable.updateValue(`${this.id}-isAuthenticated`, true);
             return user;
         } catch (err) {
-            this.logout();
+            await this.logout();
             throw err;
         }
     },
@@ -130,20 +144,18 @@ export default {
                 headers: buildXanoHeaders({}, headers),
                 withCredentials,
             });
-            this.storeToken(authToken);
+            await this.storeToken(authToken);
             return await this.fetchUser();
         } catch (err) {
-            this.logout();
+            await this.logout();
             throw err;
         }
     },
     async loginProvider({ headers, withCredentials = false, provider: providerName, type, redirectPage }) {
+        const provider = this.settings.publicData.socialProviders?.[providerName];
+        if (!provider) return;
+        const redirectUrl = providerReturnUrl(redirectPage);
         try {
-            const provider = this.settings.publicData.socialProviders[providerName];
-            if (!provider) return;
-            const redirectUrl = wwLib.manager
-                ? `${window.location.origin}/${redirectPage}`
-                : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(redirectPage)}`;
             const endpoint = resolveOauthInitEndpoint(provider.name);
 
             const result = await this.request(`${provider.api}/oauth/${provider.name.split('-')[0]}/${endpoint}`, {
@@ -152,23 +164,19 @@ export default {
                 },
                 headers: buildXanoHeaders({}, headers),
             });
-            window.vm.config.globalProperties.$cookie.setCookie(PENDING_PROVIDER_LOGIN, {
-                provider,
-                type,
-                redirectUrl,
-                headers: buildXanoHeaders({}, headers),
-                withCredentials,
-            });
+            const pending = { provider, type, redirectUrl, headers: buildXanoHeaders({}, headers), withCredentials };
+            writeProviderLogin(pending);
             window.open(parseAuthUrl(provider.name, result.data), '_self');
         } catch (err) {
-            window.vm.config.globalProperties.$cookie.removeCookie(PENDING_PROVIDER_LOGIN);
-            this.logout();
+            writeProviderLogin(null);
+            await this.logout();
             throw err;
         }
     },
     async continueLoginProvider({ headers, withCredentials = false, provider, type, redirectUrl }) {
         try {
-            const codePayload = parseAuthCode(wwLib.globalContext.browser.query);
+            const query = wwLib.globalContext.browser.query;
+            const codePayload = parseAuthCode(query);
             if (!codePayload) throw new Error('No code provided for social login');
 
             const result = await this.request(`${provider.api}/oauth/${provider.name.split('-')[0]}/${type}`, {
@@ -179,11 +187,11 @@ export default {
                 headers,
                 withCredentials,
             });
-            window.vm.config.globalProperties.$cookie.removeCookie(PENDING_PROVIDER_LOGIN);
-            this.storeToken(parseAuthToken(provider.name, result.data));
+            writeProviderLogin(null);
+            await this.storeToken(parseAuthToken(provider.name, result.data));
             return await this.fetchUser();
         } catch (error) {
-            window.vm.config.globalProperties.$cookie.removeCookie(PENDING_PROVIDER_LOGIN);
+            writeProviderLogin(null);
             throw error;
         }
     },
@@ -205,20 +213,21 @@ export default {
                 headers: buildXanoHeaders({}, headers),
                 withCredentials,
             });
-            this.storeToken(authToken);
+            await this.storeToken(authToken);
             return await this.fetchUser();
         } catch (err) {
-            this.logout();
+            await this.logout();
             throw err;
         }
     },
     logout() {
-        this.removeToken();
+        const cleared = this.removeToken();
         wwLib.wwVariable.updateValue(`${this.id}-user`, null);
         wwLib.wwVariable.updateValue(`${this.id}-isAuthenticated`, false);
+        return cleared;
     },
     storeAuthToken({ authToken }) {
-        this.storeToken(authToken);
+        return this.storeToken(authToken);
     },
     async request(to, config) {
         config.url = this.resolveUrl(to);
@@ -241,6 +250,30 @@ function resolveOauthInitEndpoint(provider) {
         default:
             return 'init';
     }
+}
+
+function providerReturnUrl(pageId) {
+    /* wwEditor:start */
+    if (wwLib.editor?.isolatedCanvas) {
+        throw new Error('Test provider sign-in on a published app. Password sign-in is available in editor Preview.');
+    }
+    /* wwEditor:end */
+    return wwLib.manager
+        ? `${window.location.origin}/${pageId}`
+        : `${window.location.origin}${wwLib.wwPageHelper.getPagePath(pageId)}`;
+}
+
+function readProviderLogin() {
+    /* wwEditor:start */
+    if (wwLib.editor?.isolatedCanvas) return;
+    /* wwEditor:end */
+    return window.vm.config.globalProperties.$cookie.getCookie(PENDING_PROVIDER_LOGIN);
+}
+
+function writeProviderLogin(pending) {
+    const cookies = window.vm.config.globalProperties.$cookie;
+    if (pending) cookies.setCookie(PENDING_PROVIDER_LOGIN, pending);
+    else cookies.removeCookie(PENDING_PROVIDER_LOGIN);
 }
 
 function parseAuthCode(query) {
